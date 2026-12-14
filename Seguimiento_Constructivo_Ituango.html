@@ -1526,6 +1526,58 @@
     .btn-upload { padding: 11px 22px; font-size: 14px; }
   }
 
+  /* ─── Panel de rol y publicación (como la Bitácora CMT) ─────────────── */
+  .admin-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11.5px;
+    color: var(--text2);
+    text-align: right;
+    line-height: 1.4;
+  }
+  .ap-line { display: flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+  .ap-link {
+    background: none;
+    border: none;
+    padding: 2px 2px;
+    color: var(--accent);
+    font-size: 11.5px;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .ap-link:hover { text-decoration: underline; }
+  .ap-link:disabled { opacity: .5; cursor: wait; }
+  .ap-strong { font-weight: 700; }
+  .ap-sep { color: var(--text3); }
+  .ap-status { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--text3); }
+  .gh-config-box {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 440px;
+    max-width: 90vw;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    text-align: left;
+    z-index: 300;
+  }
+  .gh-config-box.hidden { display: none; }
+  .gh-config-text { font-size: 12.5px; line-height: 1.5; margin-bottom: 8px; color: var(--text); }
+  .gh-config-row { display: flex; align-items: center; gap: 8px; }
+  .gh-config-row .pass-wrap { flex: 1; }
+  .gh-config-msg { margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--text2); white-space: normal; }
+  .gh-config-msg.error { color: var(--warn); }
+  .gh-config-msg:empty { display: none; }
+  @media (max-width: 768px) {
+    .admin-panel { font-size: 11px; }
+    .ap-line .ap-status, #btnChangePass { display: none; }
+  }
+
 </style>
 </head>
 <body>
@@ -1556,23 +1608,6 @@
   </div>
 </div>
 
-<!-- CLAVE DE ACCESO DE GITHUB (solo se guarda en este navegador) -->
-<div class="modal-overlay hidden" id="ghTokenModal" role="dialog" aria-modal="true" aria-label="Clave de acceso de GitHub">
-  <div class="modal" style="max-width:440px">
-    <div class="modal-title">Clave de acceso de GitHub</div>
-    <p style="font-size:13px;color:var(--text2);margin-bottom:14px;line-height:1.6;">Pega aquí tu clave de acceso personal de GitHub (empieza por <code>github_pat_</code>). Solo se guarda en este navegador y se usa únicamente para hablar directo con GitHub al publicar.</p>
-    <div class="form-group">
-      <div class="pass-wrap">
-        <input type="password" class="form-input" id="ghTokenInput" placeholder="github_pat_..." autocomplete="off">
-        <button class="eye-btn" type="button" aria-label="Mostrar u ocultar la clave" onclick="togglePass('ghTokenInput',this)" tabindex="-1">👁</button>
-      </div>
-    </div>
-    <div class="modal-actions">
-      <button class="btn-cancel" onclick="closeGhTokenModal()">Cancelar</button>
-      <button class="btn-save" onclick="saveGhToken()">Guardar</button>
-    </div>
-  </div>
-</div>
 
 
 <header>
@@ -1588,33 +1623,31 @@
   </div>
   <div style="display:flex;align-items:center;gap:16px;">
     <div class="header-meta" id="headerDate"></div>
-    <button class="role-toggle-btn" id="roleToggleBtn" onclick="toggleRoleFromHeader()" title="Cambiar entre modo usuario (solo ver) y modo administrador">🔑 Entrar como administrador</button>
     <button class="theme-btn" id="themeBtn" onclick="toggleTheme()" title="Cambiar tema" aria-label="Cambiar tema claro u oscuro">🌙</button>
-    <div style="position:relative;" id="avatarWrap">
-      <button class="avatar-btn" id="avatarBtn" onclick="toggleAvatarMenu()" title="Mi cuenta" aria-label="Menú de mi cuenta" aria-haspopup="true">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text2)">
-          <circle cx="12" cy="8" r="4"/>
-          <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>
-        </svg>
-      </button>
-      <div class="avatar-dropdown" id="avatarDropdown">
-        <div class="dd-user-info">
-          <div class="dd-username" id="ddUsername">—</div>
-          <span class="badge" id="ddBadge"></span>
+    <!-- Panel de rol y publicación, como en la Bitácora CMT -->
+    <div class="admin-panel" id="adminPanel">
+      <div class="ap-line">
+        <span id="roleIndicator">👤 Modo Usuario (solo lectura)</span>
+        <button type="button" class="ap-link ap-strong" id="roleToggleBtn" onclick="toggleRoleFromHeader()">Entrar como administrador</button>
+        <button type="button" class="ap-link admin-only" id="btnChangePass" onclick="openRoleModal('change')">Cambiar clave de administrador</button>
+      </div>
+      <div class="ap-line admin-only">
+        <button type="button" class="ap-link ap-strong" id="btnPublishGh" onclick="publishToGitHub()" title="Sube a la página de GitHub las fotos y cambios nuevos, para que todos los vean">🚀 Publicar a GitHub</button>
+        <span class="ap-sep">·</span>
+        <button type="button" class="ap-link" id="btnGhConfig" onclick="toggleGhConfig()">⚙ Configurar clave de acceso</button>
+        <span id="ghPublishStatus" class="ap-status"></span>
+      </div>
+      <div class="gh-config-box hidden" id="ghConfigBox">
+        <div class="gh-config-text">Pega aquí tu clave de acceso personal de GitHub (solo se guarda en este navegador; se usa únicamente para hablar directo con GitHub, nunca se envía a ningún otro lado):</div>
+        <div class="gh-config-row">
+          <div class="pass-wrap">
+            <input type="password" class="form-input" id="ghTokenInput" placeholder="github_pat_..." autocomplete="off">
+            <button class="eye-btn" type="button" aria-label="Mostrar u ocultar la clave" onclick="togglePass('ghTokenInput',this)" tabindex="-1">👁</button>
+          </div>
+          <button type="button" class="ap-link ap-strong" onclick="saveGhToken()">Guardar</button>
+          <span id="ghTokenStatus" class="ap-status"></span>
         </div>
-        <button class="dd-item viewer-only" id="ddEnterAdmin" onclick="openRoleModal('login')">
-          🔑 Entrar como administrador
-        </button>
-        <button class="dd-item admin-only" onclick="openRoleModal('change')">
-          🔒 Cambiar clave de administrador
-        </button>
-        <button class="dd-item admin-only" onclick="openGhTokenModal()">
-          ⚙ Configurar clave de GitHub
-        </button>
-        <div class="dd-divider admin-only"></div>
-        <button class="dd-item danger admin-only" onclick="exitAdmin()">
-          Salir del modo administrador
-        </button>
+        <div class="gh-config-msg" id="ghConfigMsg"></div>
       </div>
     </div>
   </div>
@@ -1684,10 +1717,6 @@
           Restaurar
         </button>
         <div class="backup-sep"></div>
-        <button class="btn-save-toolbar admin-only" id="btnPublishGh" onclick="publishToGitHub()" title="Subir a la página de GitHub las fotos y cambios nuevos, para que todos los vean">
-          🚀 Publicar a GitHub
-        </button>
-        <span class="admin-only" id="ghPublishStatus" style="font-size:11px;font-family:'IBM Plex Mono',monospace;white-space:nowrap;color:var(--text3);"></span>
       </div>
 
       <!-- FILTER BAR -->
@@ -2601,23 +2630,15 @@
     if (!currentUser) return;
     const isAdmin = currentUser.role === 'admin';
     document.body.classList.toggle('role-viewer', !isAdmin);
-    document.getElementById('ddUsername').textContent = currentUser.username;
-    const badge = document.getElementById('ddBadge');
-    badge.textContent = isAdmin ? 'Administrador' : 'Usuario';
-    badge.className = 'badge ' + (isAdmin ? 'badge-admin' : 'badge-user');
-    document.getElementById('avatarBtn').style.borderColor = isAdmin ? 'var(--accent)' : 'var(--border)';
-    const tb = document.getElementById('roleToggleBtn');
-    if (tb) {
-      tb.textContent = isAdmin ? '🛠 Administrador · Salir' : '🔑 Entrar como administrador';
-      tb.classList.toggle('is-admin', isAdmin);
-    }
+    document.getElementById('roleIndicator').textContent = isAdmin ? '🛠 Modo Administrador' : '👤 Modo Usuario (solo lectura)';
+    document.getElementById('roleToggleBtn').textContent = isAdmin ? 'Salir' : 'Entrar como administrador';
+    if (!isAdmin) closeGhConfig();
     if (!isAdmin && typeof selMode !== 'undefined' && selMode) toggleSelMode();
   }
 
   let _roleModalMode = 'login';
   function openRoleModal(mode) {
     _roleModalMode = mode === 'change' ? 'change' : 'login';
-    document.getElementById('avatarDropdown').classList.remove('open');
     const change = _roleModalMode === 'change';
     document.getElementById('roleModalTitle').textContent = change ? 'Cambiar clave de administrador' : 'Modo Administrador';
     document.getElementById('roleModalSub').textContent = change
@@ -2661,7 +2682,6 @@
     showToast('Modo Administrador activado', 'var(--accent)');
   }
   function exitAdmin() {
-    document.getElementById('avatarDropdown').classList.remove('open');
     setRole(false);
     showToast('Saliste del modo administrador', 'var(--text3)');
   }
@@ -2670,19 +2690,8 @@
   }
 
 
-  function toggleAvatarMenu() {
-    const dd = document.getElementById('avatarDropdown');
-    dd.classList.toggle('open');
-  }
 
 
-  // Close dropdown when clicking outside
-  document.addEventListener('click', e => {
-    const wrap = document.getElementById('avatarWrap');
-    if (wrap && !wrap.contains(e.target)) {
-      document.getElementById('avatarDropdown').classList.remove('open');
-    }
-  });
 
 
 
@@ -4398,7 +4407,7 @@
   // ─── KEYBOARD / ACCESIBILIDAD (M11) ──────────────────────────────────────
   // Overlays modales, del más de fondo al más encima. El último visible es el
   // que atrapa el foco y el que cierra Escape.
-  const _OVERLAYS = ['roleModal', 'ghTokenModal', 'uploadModal', 'moveCopyModal', 'lightbox'];
+  const _OVERLAYS = ['roleModal', 'uploadModal', 'moveCopyModal', 'lightbox'];
   const _FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
   // offsetParent es null para elementos position:fixed (los overlays lo son),
@@ -4419,7 +4428,6 @@
     if (el.id === 'uploadModal' && typeof closeUpload === 'function') return closeUpload();
     if (el.id === 'moveCopyModal' && typeof closeMoveCopy === 'function') return closeMoveCopy();
     if (el.id === 'roleModal') return closeRoleModal();
-    if (el.id === 'ghTokenModal') return closeGhTokenModal();
   }
 
   // Al abrir un overlay, llevar el foco dentro; al cerrarlo, devolverlo.
@@ -5420,7 +5428,7 @@
   const GH_TOKEN_KEY = 'seg_gh_token';
   // Lo reemplaza build.mjs en cada armado. Antes de publicar desde la página de
   // GitHub se compara con la publicada, para no publicar con una pestaña vieja.
-  const APP_BUILD = '1797233145';
+  const APP_BUILD = '1797234359';
 
   // Abierta desde GitHub Pages: lo publicado está en la misma carpeta. Abierto
   // el archivo de la carpeta del PC: se lee de la página publicada.
@@ -5510,22 +5518,45 @@
   }
 
   // ── Clave de acceso de GitHub ──
-  function getGhToken() { return lsGet(GH_TOKEN_KEY) || ''; }
-  function openGhTokenModal() {
-    document.getElementById('avatarDropdown').classList.remove('open');
-    document.getElementById('ghTokenInput').value = getGhToken();
-    const m = document.getElementById('ghTokenModal');
-    m.classList.remove('hidden');
-    focusIntoOverlay(m);
+  // Si aquí no se ha pegado ninguna, se usa la que ya tiene la Bitácora CMT en
+  // este mismo navegador (abiertas desde archivos del PC comparten espacio).
+  const BITACORA_TOKEN_KEY = 'bitacora_gh_token';
+  function getGhToken() { return lsGet(GH_TOKEN_KEY) || lsGet(BITACORA_TOKEN_KEY) || ''; }
+  function ghTokenSource() {
+    if (lsGet(GH_TOKEN_KEY)) return 'propia';
+    if (lsGet(BITACORA_TOKEN_KEY)) return 'bitacora';
+    return '';
   }
-  function closeGhTokenModal() {
-    document.getElementById('ghTokenModal').classList.add('hidden');
-    restoreFocus();
+  function setGhConfigMsg(text, isError) {
+    const el = document.getElementById('ghConfigMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('error', !!isError);
+  }
+  function openGhConfig(msg, isError) {
+    const box = document.getElementById('ghConfigBox');
+    if (!box) return;
+    document.getElementById('ghTokenInput').value = lsGet(GH_TOKEN_KEY) || '';
+    document.getElementById('ghTokenInput').placeholder =
+      ghTokenSource() === 'bitacora' ? 'usando la clave de la Bitácora CMT (pega otra aquí si quieres)' : 'github_pat_...';
+    setGhConfigMsg(msg, isError);
+    box.classList.remove('hidden');
+  }
+  function closeGhConfig() {
+    const box = document.getElementById('ghConfigBox');
+    if (box) box.classList.add('hidden');
+  }
+  function toggleGhConfig() {
+    const box = document.getElementById('ghConfigBox');
+    if (box && box.classList.contains('hidden')) openGhConfig(); else closeGhConfig();
   }
   function saveGhToken() {
-    lsSet(GH_TOKEN_KEY, document.getElementById('ghTokenInput').value.trim());
-    closeGhTokenModal();
-    showToast('✓ Clave de GitHub guardada en este navegador', 'var(--accent)');
+    const v = document.getElementById('ghTokenInput').value.trim();
+    lsSet(GH_TOKEN_KEY, v);
+    const st = document.getElementById('ghTokenStatus');
+    st.textContent = 'Guardada ✓';
+    setGhConfigMsg('');
+    setTimeout(() => { st.textContent = ''; closeGhConfig(); }, 1500);
   }
 
   // ── API de GitHub ──
@@ -5559,8 +5590,8 @@
     throw lastErr;
   }
   function ghFriendlyError(status, detail) {
-    if (status === 401) return 'la clave de acceso de GitHub no es válida o ya venció';
-    if (status === 403 || status === 404) return 'la clave de acceso de GitHub no tiene permiso para escribir en el repositorio ' + GH_REPO;
+    if (status === 401) return 'GitHub no acepta la clave de acceso: está mal copiada o ya venció. Crea una nueva en GitHub (Settings → Developer settings → Personal access tokens) y pégala aquí.';
+    if (status === 403 || status === 404) return 'La clave de acceso no tiene permiso sobre el repositorio "' + GH_REPO + '". En GitHub → Settings → Developer settings → Personal access tokens, edita la clave: en "Repository access" agrega ' + GH_REPO + ' (o "All repositories") y en "Permissions → Contents" pon "Read and write". Guarda y vuelve a darle Publicar.';
     if (status === 422 && /fast forward/i.test(detail)) return 'alguien publicó al mismo tiempo; vuelve a darle Publicar';
     return 'GitHub respondió ' + status + (detail ? ': ' + detail : '');
   }
@@ -5619,8 +5650,7 @@
     if (!isAdminRole()) { showToast('⚠ Solo el administrador puede publicar', 'var(--warn)'); return; }
     if (_publishing) return;
     if (!getGhToken()) {
-      showToast('Primero pega tu clave de acceso de GitHub', 'var(--warn)');
-      openGhTokenModal();
+      openGhConfig('Primero pega tu clave de acceso de GitHub y dale Guardar.', true);
       return;
     }
     if (await isAppOutdated()) {
@@ -5728,7 +5758,10 @@
         '. La página se actualiza sola en 1-2 minutos.', '#0d9648');
     } catch (err) {
       console.error('Publicar a GitHub falló:', err);
-      showToast('⚠ No se pudo publicar: ' + (err && err.message ? err.message : err), 'var(--warn)');
+      const msg = (err && err.message ? err.message : String(err));
+      showToast('⚠ No se pudo publicar', 'var(--warn)');
+      // el detalle queda a la vista (el aviso flotante se va en 2 segundos)
+      openGhConfig('No se pudo publicar: ' + msg, true);
       _publishing = false;
       setGhStatus('⚠ no se pudo publicar — vuelve a intentarlo', 'var(--warn)');
       return;
