@@ -834,10 +834,34 @@
   }
 
   .drop-preview-item {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 3px;
+  }
+
+  .drop-preview-remove {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--warn);
+    color: #fff;
+    font-size: 10px;
+    line-height: 18px;
+    cursor: pointer;
+  }
+
+  .drop-zone-count {
+    margin-top: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
   }
 
   .drop-preview-date {
@@ -929,7 +953,8 @@
     text-align: center;
   }
 
-  .lightbox-edit {
+  .lightbox-edit,
+  .lightbox-download {
     position: absolute;
     top: 16px;
     left: 16px;
@@ -941,7 +966,12 @@
     padding: 6px 12px;
     cursor: pointer;
   }
-  .lightbox-edit:hover { border-color: var(--accent); color: var(--accent); }
+  .lightbox-edit:hover,
+  .lightbox-download:hover { border-color: var(--accent); color: var(--accent); }
+  /* En el build de admin hay dos botones (Editar + Descargar): el de
+     descargar baja a una segunda fila para no encimarse. En el visor solo
+     existe Descargar, así que se queda arriba a la izquierda. */
+  .lightbox:has(.lightbox-edit) .lightbox-download { top: 56px; }
 
   .lightbox-edit-form {
     position: absolute;
@@ -1751,6 +1781,7 @@
         <button class="batch-btn" data-batch onclick="batchSetNote()">Cambiar nota…</button>
         <button class="batch-btn" data-batch id="mcMoveBtn" onclick="openMoveCopy('move')">Mover a…</button>
         <button class="batch-btn" data-batch id="mcCopyBtn" onclick="openMoveCopy('copy')">Copiar a…</button>
+        <button class="batch-btn" data-batch onclick="batchDownload()">⬇ Descargar</button>
         <button class="batch-btn danger" data-batch onclick="batchDelete()">Eliminar</button>
         <button class="batch-btn ghost" onclick="toggleSelMode(false)">Cancelar</button>
       </div>
@@ -1790,6 +1821,7 @@
       <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
         <div class="drop-zone-text">Arrastra fotos aquí o haz clic para seleccionar (puedes elegir cientos a la vez)</div>
         <div class="drop-zone-sub">JPG, PNG, WEBP — la fecha de cada foto se detecta sola (EXIF o nombre de archivo); si no se detecta, queda en naranja y puedes corregirla a mano</div>
+        <div class="drop-zone-count" id="dropCount"></div>
         <div class="drop-preview" id="dropPreview"></div>
       </div>
     </div>
@@ -1829,6 +1861,7 @@
 <!-- LIGHTBOX -->
 <div class="lightbox hidden" id="lightbox" onclick="closeLightbox()" role="dialog" aria-modal="true" aria-label="Foto ampliada">
   <button class="lightbox-close" onclick="closeLightbox()" aria-label="Cerrar">×</button>
+  <button class="lightbox-download" onclick="event.stopPropagation(); downloadCurrentPhoto()" title="Descargar esta foto" aria-label="Descargar esta foto">⬇ Descargar</button>
   <img id="lightboxImg" src="" alt="">
   <div class="lightbox-info" id="lightboxInfo"></div>
 <!-- SEG-ADMIN-START -->
@@ -1845,7 +1878,7 @@
 </div>
 
 <!-- SEG-ADMIN-START -->
-<input type="file" id="fileInput" accept="image/*" multiple onchange="handleFiles(this.files)">
+<input type="file" id="fileInput" accept="image/*" multiple onchange="handleFiles(this.files); this.value=''">
 <!-- SEG-ADMIN-END -->
 
 <script>
@@ -3835,6 +3868,7 @@
     document.getElementById('uploadDate').value = localDateISO();
     document.getElementById('uploadNote').value = '';
     document.getElementById('dropPreview').innerHTML = '';
+    document.getElementById('dropCount').textContent = '';
     document.getElementById('saveBtn').disabled = true;
     const _camCfg = cameras.find(c => c.id === activeCam);
     const camLabel = _camCfg ? _camCfg.name : activeCam;
@@ -3851,19 +3885,42 @@
     pendingFiles = [];
   }
 
+  // Las fotos elegidas se SUMAN a las ya pendientes (se pueden juntar varias
+  // carpetas antes de guardar). Una foto ya en la lista (mismo nombre, tamaño
+  // y fecha de modificación) no se agrega dos veces.
+  const fileSig = f => f.name + '|' + f.size + '|' + f.lastModified;
+
   async function handleFiles(files) {
-    const arr = Array.from(files);
-    if (arr.length === 0) return;
+    const known = new Set(pendingFiles.map(it => fileSig(it.file)));
+    const arr = Array.from(files).filter(f => {
+      const s = fileSig(f);
+      if (known.has(s)) return false;
+      known.add(s);
+      return true;
+    });
+    if (arr.length === 0) {
+      if (files.length) showToast('Esas fotos ya estaban en la lista', 'var(--warn)');
+      return;
+    }
     const defaultDate = document.getElementById('uploadDate').value || localDateISO();
     document.getElementById('saveBtn').disabled = true;
     showToast('Detectando fechas de ' + arr.length + ' foto(s)...', 'var(--accent)');
     const detected = await Promise.all(arr.map(f => detectPhotoDate(f)));
-    pendingFiles = arr.map((f, i) => ({
+    pendingFiles = pendingFiles.concat(arr.map((f, i) => ({
       file: f,
       date: detected[i].date || defaultDate,
       autoDetected: !!detected[i].date,
       source: detected[i].source
-    }));
+    })));
+    renderDropPreview();
+    document.getElementById('saveBtn').disabled = pendingFiles.length === 0;
+    showToast(pendingFiles.length + ' foto(s) listas para guardar', 'var(--accent)');
+  }
+
+  function removePendingFile(idx) {
+    const it = pendingFiles[idx];
+    if (it && it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+    pendingFiles.splice(idx, 1);
     renderDropPreview();
     document.getElementById('saveBtn').disabled = pendingFiles.length === 0;
   }
@@ -3871,12 +3928,25 @@
   function renderDropPreview() {
     const preview = document.getElementById('dropPreview');
     preview.innerHTML = '';
+    const count = document.getElementById('dropCount');
+    if (count) count.textContent = pendingFiles.length
+      ? pendingFiles.length + ' foto(s) en la lista — haz clic de nuevo para agregar más'
+      : '';
     pendingFiles.forEach((item, idx) => {
       const wrap = document.createElement('div');
       wrap.className = 'drop-preview-item';
+      // Clics dentro de la miniatura no deben abrir el selector de archivos.
+      wrap.onclick = e => e.stopPropagation();
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'drop-preview-remove';
+      rm.textContent = '✕';
+      rm.title = 'Quitar esta foto de la lista';
+      rm.onclick = e => { e.stopPropagation(); removePendingFile(idx); };
       const img = document.createElement('img');
-      item.previewUrl = URL.createObjectURL(item.file);
+      if (!item.previewUrl) item.previewUrl = URL.createObjectURL(item.file);
       img.src = item.previewUrl;
+      wrap.appendChild(rm);
       const dateInput = document.createElement('input');
       dateInput.type = 'date';
       dateInput.className = 'drop-preview-date ' + (item.autoDetected ? 'auto' : 'manual');
@@ -4025,6 +4095,44 @@
     toggleSelMode(false);
   }
 
+  // Descargar las fotos seleccionadas: una sola → el archivo directo; varias
+  // → un .zip armado al vuelo (mismo empaquetador que usa el respaldo).
+  async function batchDownload() {
+    if (!selIds.size) return;
+    const k = key(activeCam, activePreset);
+    const list = (photos[k] || []).filter(p => selIds.has(p.id) && !p.deleted);
+    if (!list.length) return;
+
+    if (list.length === 1) {
+      const p = list[0];
+      const blob = await dbGetBlob(p.id);
+      if (!blob) { showToast('No se pudo descargar la foto', 'var(--warn)'); toggleSelMode(false); return; }
+      const mime = p.mime || blob.type || 'image/jpeg';
+      const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+      tlDownload(blob, _tlSlug() + '_' + p.date + '.' + ext);
+      toggleSelMode(false);
+      return;
+    }
+
+    showToast('Preparando descarga de ' + list.length + ' foto(s)...', 'var(--accent)');
+    const entries = [];
+    const usedNames = new Set();
+    for (const p of list) {
+      const blob = await dbGetBlob(p.id);
+      if (!blob) continue;
+      const mime = p.mime || blob.type || 'image/jpeg';
+      const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+      const base = p.date + (p.note ? '_' + sanitizePath(p.note) : '');
+      let name = base + '.' + ext, i = 2;
+      while (usedNames.has(name)) { name = base + '_' + i + '.' + ext; i++; }
+      usedNames.add(name);
+      entries.push({ path: name, bytes: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    if (!entries.length) { showToast('No se pudo preparar la descarga', 'var(--warn)'); toggleSelMode(false); return; }
+    tlDownload(buildZip(entries), _tlSlug() + '_' + entries.length + 'fotos.zip');
+    toggleSelMode(false);
+  }
+
   // ─── MOVER / COPIAR A OTRO PRESET ───────────────────────────────────────
   let _mcMode = 'move';
 
@@ -4136,6 +4244,17 @@
   function closeLightbox() {
     document.getElementById('lightbox').classList.add('hidden');
     restoreFocus();
+  }
+
+  // Descargar la foto que está abierta en el lightbox — lectura, también en
+  // el visor (no modifica nada, solo saca una copia del archivo).
+  async function downloadCurrentPhoto() {
+    if (!_lbPhoto) return;
+    const blob = await dbGetBlob(_lbPhoto.id);
+    if (!blob) { showToast('No se pudo descargar la foto', 'var(--warn)'); return; }
+    const mime = _lbPhoto.mime || blob.type || 'image/jpeg';
+    const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+    tlDownload(blob, _tlSlug() + '_' + _lbPhoto.date + '.' + ext);
   }
 
   // SEG-ADMIN-START
