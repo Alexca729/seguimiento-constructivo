@@ -823,7 +823,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    max-height: 280px;   /* con cientos de fotos, la lista se desplaza en vez de estirar la ventana */
+    overflow-y: auto;
   }
+  .drop-folder-btn { margin-top: 8px; }
+  #folderInput { display: none; }
 
   .drop-preview img {
     width: 70px;
@@ -1532,18 +1536,23 @@
   <div class="modal" style="max-width:380px">
     <div class="modal-title" id="roleModalTitle">Modo Administrador</div>
     <p style="font-size:13px;color:var(--text2);margin-bottom:14px;line-height:1.6;" id="roleModalSub">Escribe la clave para poder subir, editar y publicar.</p>
+    <!-- Es un <form> con usuario + clave para que el navegador ofrezca
+         "¿Guardar contraseña?" y la rellene solo la próxima vez. -->
+    <form id="roleForm" onsubmit="event.preventDefault(); submitRoleModal();">
+    <input type="text" id="roleUser" name="username" autocomplete="username" value="Administrador Seguimiento Ituango" readonly tabindex="-1" aria-hidden="true" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;">
     <div class="form-group">
-      <label class="form-label" id="roleModalLabel">Clave de administrador</label>
+      <label class="form-label" id="roleModalLabel" for="rolePass">Clave de administrador</label>
       <div class="pass-wrap">
-        <input type="password" class="form-input" id="rolePass" placeholder="••••••••" autocomplete="off" onkeydown="if(event.key==='Enter')submitRoleModal()">
+        <input type="password" class="form-input" id="rolePass" name="password" placeholder="••••••••" autocomplete="current-password">
         <button class="eye-btn" type="button" aria-label="Mostrar u ocultar la clave" onclick="togglePass('rolePass',this)" tabindex="-1">👁</button>
       </div>
     </div>
     <div class="auth-error" id="roleError"></div>
     <div class="modal-actions">
-      <button class="btn-cancel" onclick="closeRoleModal()">Cancelar</button>
-      <button class="btn-save" id="roleSubmit" onclick="submitRoleModal()">Entrar</button>
+      <button type="button" class="btn-cancel" onclick="closeRoleModal()">Cancelar</button>
+      <button type="submit" class="btn-save" id="roleSubmit">Entrar</button>
     </div>
+    </form>
   </div>
 </div>
 
@@ -1737,11 +1746,12 @@
     <div class="form-group">
       <label class="form-label">Fotos</label>
       <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
-        <div class="drop-zone-text">Arrastra fotos aquí o haz clic para seleccionar (puedes elegir cientos a la vez)</div>
+        <div class="drop-zone-text">Arrastra aquí fotos o una <strong>carpeta completa</strong> (ej. UG5\Diciembre, con todas sus carpetas de días), o haz clic para elegir fotos</div>
         <div class="drop-zone-sub">JPG, PNG, WEBP — la fecha de cada foto se detecta sola (EXIF o nombre de archivo); si no se detecta, queda en naranja y puedes corregirla a mano</div>
         <div class="drop-zone-count" id="dropCount"></div>
         <div class="drop-preview" id="dropPreview"></div>
       </div>
+      <button type="button" class="btn-toolbar-action drop-folder-btn" id="pickFolderBtn" onclick="document.getElementById('folderInput').click()">📁 Elegir una carpeta completa</button>
     </div>
 
     <div class="modal-actions">
@@ -1797,6 +1807,7 @@
 
 <!-- SEG-ADMIN-START -->
 <input type="file" id="fileInput" accept="image/*" multiple onchange="handleFiles(this.files); this.value=''">
+<input type="file" id="folderInput" webkitdirectory multiple onchange="handleFiles(this.files); this.value=''">
 <!-- SEG-ADMIN-END -->
 
 <script>
@@ -2614,7 +2625,12 @@
       : 'Escribe la clave para poder subir, editar y publicar.';
     document.getElementById('roleModalLabel').textContent = change ? 'Nueva clave' : 'Clave de administrador';
     document.getElementById('roleSubmit').textContent = change ? 'Guardar nueva clave' : 'Entrar';
-    document.getElementById('rolePass').value = '';
+    const passEl = document.getElementById('rolePass');
+    // Al entrar no se borra: puede traer la clave que el navegador rellenó.
+    if (change) passEl.value = '';
+    // "current-password": el navegador rellena la clave guardada;
+    // "new-password": al cambiarla, ofrece actualizar la guardada.
+    passEl.autocomplete = change ? 'new-password' : 'current-password';
     document.getElementById('roleError').textContent = '';
     const m = document.getElementById('roleModal');
     m.classList.remove('hidden');
@@ -3704,10 +3720,20 @@
   // carpetas antes de guardar). Una foto ya en la lista (mismo nombre, tamaño
   // y fecha de modificación) no se agrega dos veces.
   const fileSig = f => f.name + '|' + f.size + '|' + f.lastModified;
+  // Al soltar o elegir una carpeta llegan también archivos que no son fotos
+  // (p.ej. Thumbs.db de Windows): se dejan por fuera.
+  const IMG_EXT = /\.(jpe?g|png|webp)$/i;
+  const isImageFile = f => (f.type && f.type.startsWith('image/')) || IMG_EXT.test(f.name);
 
   async function handleFiles(files) {
     const known = new Set(pendingFiles.map(it => fileSig(it.file)));
-    const arr = Array.from(files).filter(f => {
+    const all = Array.from(files);
+    const images = all.filter(isImageFile);
+    if (all.length && !images.length) {
+      showToast('⚠ Ahí no se encontraron fotos (JPG, PNG o WEBP)', 'var(--warn)');
+      return;
+    }
+    const arr = images.filter(f => {
       const s = fileSig(f);
       if (known.has(s)) return false;
       known.add(s);
@@ -3760,6 +3786,8 @@
       rm.onclick = e => { e.stopPropagation(); removePendingFile(idx); };
       const img = document.createElement('img');
       if (!item.previewUrl) item.previewUrl = URL.createObjectURL(item.file);
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.src = item.previewUrl;
       wrap.appendChild(rm);
       const dateInput = document.createElement('input');
@@ -4112,11 +4140,43 @@
   const dropZone = document.getElementById('dropZone');
   dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
   dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
-  dropZone.addEventListener('drop', e => {
+  dropZone.addEventListener('drop', async e => {
     e.preventDefault();
     dropZone.classList.remove('drag-over');
-    handleFiles(e.dataTransfer.files);
+    // Las entradas hay que tomarlas YA (durante el evento): después de un
+    // await el navegador vacía dataTransfer.
+    const entries = [];
+    for (const it of Array.from(e.dataTransfer.items || [])) {
+      const en = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+      if (en) entries.push(en);
+    }
+    if (!entries.some(en => en.isDirectory)) { handleFiles(e.dataTransfer.files); return; }
+    showToast('Leyendo la carpeta y sus subcarpetas…', 'var(--accent)');
+    const files = [];
+    try {
+      for (const en of entries) await collectEntryFiles(en, files);
+    } catch (err) {
+      console.error('No se pudo leer la carpeta:', err);
+      showToast('⚠ No se pudo leer la carpeta: ' + (err && err.message ? err.message : err), 'var(--warn)');
+    }
+    handleFiles(files);
   });
+
+  // Recorre una carpeta soltada (y todas sus subcarpetas) y junta sus archivos.
+  async function collectEntryFiles(entry, out) {
+    if (entry.isFile) {
+      out.push(await new Promise((res, rej) => entry.file(res, rej)));
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const reader = entry.createReader();
+    for (;;) {
+      // readEntries entrega por tandas (≈100); se repite hasta que vuelva vacío.
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const child of batch) await collectEntryFiles(child, out);
+    }
+  }
   // SEG-ADMIN-END
 
   // ─── DATE HEADER ──────────────────────────────────────────────────────────
@@ -5360,7 +5420,7 @@
   const GH_TOKEN_KEY = 'seg_gh_token';
   // Lo reemplaza build.mjs en cada armado. Antes de publicar desde la página de
   // GitHub se compara con la publicada, para no publicar con una pestaña vieja.
-  const APP_BUILD = '1797232180';
+  const APP_BUILD = '1797233145';
 
   // Abierta desde GitHub Pages: lo publicado está en la misma carpeta. Abierto
   // el archivo de la carpeta del PC: se lee de la página publicada.
