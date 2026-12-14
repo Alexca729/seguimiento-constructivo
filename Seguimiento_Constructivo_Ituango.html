@@ -5428,7 +5428,7 @@
   const GH_TOKEN_KEY = 'seg_gh_token';
   // Lo reemplaza build.mjs en cada armado. Antes de publicar desde la página de
   // GitHub se compara con la publicada, para no publicar con una pestaña vieja.
-  const APP_BUILD = '1797234359';
+  const APP_BUILD = '1797234826';
 
   // Abierta desde GitHub Pages: lo publicado está en la misma carpeta. Abierto
   // el archivo de la carpeta del PC: se lee de la página publicada.
@@ -5591,7 +5591,9 @@
   }
   function ghFriendlyError(status, detail) {
     if (status === 401) return 'GitHub no acepta la clave de acceso: está mal copiada o ya venció. Crea una nueva en GitHub (Settings → Developer settings → Personal access tokens) y pégala aquí.';
-    if (status === 403 || status === 404) return 'La clave de acceso no tiene permiso sobre el repositorio "' + GH_REPO + '". En GitHub → Settings → Developer settings → Personal access tokens, edita la clave: en "Repository access" agrega ' + GH_REPO + ' (o "All repositories") y en "Permissions → Contents" pon "Read and write". Guarda y vuelve a darle Publicar.';
+    const raw = ' (respuesta de GitHub: ' + status + (detail ? ' — ' + detail : '') + ')';
+    if (status === 403 && /rate limit/i.test(detail)) return 'GitHub pidió esperar un rato (límite de uso por hora). Intenta de nuevo en unos minutos.' + raw;
+    if (status === 403 || status === 404) return 'La clave de acceso no tiene permiso sobre el repositorio "' + GH_REPO + '". En GitHub → Settings → Developer settings → Personal access tokens, edita la clave: en "Repository access" agrega ' + GH_REPO + ' (o "All repositories") y en "Permissions → Contents" pon "Read and write". Guarda y vuelve a darle Publicar.' + raw;
     if (status === 422 && /fast forward/i.test(detail)) return 'alguien publicó al mismo tiempo; vuelve a darle Publicar';
     return 'GitHub respondió ' + status + (detail ? ': ' + detail : '');
   }
