@@ -1414,6 +1414,45 @@
   }
 
 
+  /* Pantalla completa del time-lapse: la foto llena TODO el ancho (sin franjas
+     a los lados) y la barra, los botones y las miniaturas van encima, abajo. */
+  .tl-fullscreen {
+    display: grid !important;
+    grid-template-rows: 1fr auto auto auto !important;
+    grid-template-columns: 100% !important;
+  }
+  .tl-fullscreen .tl-frame-wrap {
+    grid-row: 1 / 5 !important;
+    grid-column: 1 !important;
+    width: 100% !important;
+    height: 100% !important;
+    aspect-ratio: auto !important;
+    border: none !important;
+  }
+  .tl-fullscreen .tl-frame-wrap img { object-fit: cover !important; object-position: center top !important; } /* si sobra alto, se recorta abajo y no la hora de la cámara */
+  .tl-fullscreen .tl-progress-bar-wrap,
+  .tl-fullscreen .tl-controls,
+  .tl-fullscreen .tl-filmstrip {
+    grid-column: 1 !important;
+    z-index: 2;
+    position: relative;
+    transition: opacity .3s;
+  }
+  .tl-fullscreen .tl-progress-bar-wrap { grid-row: 2 !important; }
+  .tl-fullscreen .tl-controls { grid-row: 3 !important; background: rgba(10,14,20,.72) !important; border: none !important; }
+  .tl-fullscreen .tl-filmstrip { grid-row: 4 !important; background: rgba(10,14,20,.72) !important; padding: 4px 8px 6px !important; }
+  /* fecha y contador arriba a la derecha, para no tapar la hora de la cámara */
+  .tl-fullscreen .tl-overlay-info,
+  .tl-fullscreen .tl-overlay-frame { bottom: auto; top: 14px; left: auto; }
+  .tl-fullscreen .tl-overlay-frame { right: 62px; }
+  .tl-fullscreen .tl-overlay-info { right: 150px; }
+  /* si no se mueve el ratón un rato, los controles se esconden para ver la foto entera */
+  .tl-fullscreen.tl-idle .tl-progress-bar-wrap,
+  .tl-fullscreen.tl-idle .tl-controls,
+  .tl-fullscreen.tl-idle .tl-filmstrip,
+  .tl-fullscreen.tl-idle .tl-fs-btn { opacity: 0; pointer-events: none; }
+  .tl-fullscreen.tl-idle { cursor: none; }
+
   /* ── MÓVIL / TABLET ESTRECHA (≤768px) — M10 ───────────────────────────── */
   @media (max-width: 768px) {
     header { padding: 0 12px; gap: 8px; }
@@ -4774,9 +4813,31 @@
     if (!container) return;
     _tlFs = !_tlFs;
     container.classList.toggle('tl-fullscreen', _tlFs);
+    container.classList.remove('tl-idle');
     if (btn) btn.textContent = _tlFs ? '✕' : '⛶';
     if (btn) btn.title = _tlFs ? 'Salir de pantalla completa' : 'Pantalla completa';
+    // Pantalla completa de verdad (sin barras del navegador), para que la foto
+    // ocupe todo el monitor.
+    try {
+      if (_tlFs && !document.fullscreenElement && container.requestFullscreen) container.requestFullscreen().catch(() => {});
+      if (!_tlFs && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    } catch (e) { /* navegador sin pantalla completa: queda igual que antes */ }
+    tlWakeControls();
   }
+  // Al salir con Esc el navegador cierra la pantalla completa: se sincroniza.
+  document.addEventListener('fullscreenchange', function() {
+    if (!document.fullscreenElement && _tlFs) tlToggleFullscreen();
+  });
+  // Controles: se muestran al mover el ratón y se esconden a los 3 s.
+  let _tlIdleTimer = null;
+  function tlWakeControls() {
+    const c = document.getElementById('tlContainer');
+    if (!c) return;
+    c.classList.remove('tl-idle');
+    clearTimeout(_tlIdleTimer);
+    if (_tlFs) _tlIdleTimer = setTimeout(() => { if (_tlFs) c.classList.add('tl-idle'); }, 3000);
+  }
+  document.addEventListener('mousemove', function() { if (_tlFs) tlWakeControls(); });
   // ESC closes fullscreen
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && _tlFs) tlToggleFullscreen();
@@ -5552,7 +5613,7 @@
   const GH_TOKEN_KEY = 'seg_gh_token';
   // Lo reemplaza build.mjs en cada armado. Antes de publicar desde la página de
   // GitHub se compara con la publicada, para no publicar con una pestaña vieja.
-  const APP_BUILD = '1797239082';
+  const APP_BUILD = '1797239560';
 
   // Abierta desde GitHub Pages: lo publicado está en la misma carpeta. Abierto
   // el archivo de la carpeta del PC: se lee de la página publicada.
