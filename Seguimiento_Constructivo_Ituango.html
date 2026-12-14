@@ -1578,6 +1578,22 @@
     .ap-line .ap-status, #btnChangePass { display: none; }
   }
 
+  /* Time-lapse esperando que llegue la siguiente foto (página de GitHub) */
+  .tl-frame-wrap.tl-buffering::after {
+    content: '⏳ cargando';
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 3px 10px;
+    border-radius: 4px;
+    background: rgba(0,0,0,.6);
+    color: #fff;
+    font-size: 11px;
+    font-family: 'IBM Plex Mono', monospace;
+    pointer-events: none;
+  }
+
 </style>
 </head>
 <body>
@@ -2255,9 +2271,11 @@
   // src/lib/sync-merge.js
   var sync_merge_exports = {};
   __export(sync_merge_exports, {
+    applyRemoved: () => applyRemoved,
     keyFromSlug: () => keyFromSlug,
     mergeManifests: () => mergeManifests,
     mergePhotoLists: () => mergePhotoLists,
+    mergeRemoved: () => mergeRemoved,
     photosToPush: () => photosToPush,
     slugFor: () => slugFor
   });
@@ -2353,6 +2371,37 @@
     }
     return true;
   }
+  function mergeRemoved(a, b) {
+    const out = { cameras: {}, presets: {} };
+    for (const src of [a, b]) {
+      if (!src) continue;
+      for (const kind of ["cameras", "presets"]) {
+        const m = src[kind] || {};
+        for (const id of Object.keys(m)) {
+          const t = typeof m[id] === "number" ? m[id] : 0;
+          if (!(id in out[kind]) || t > out[kind][id]) out[kind][id] = t;
+        }
+      }
+    }
+    return out;
+  }
+  function applyRemoved(cameras, presets, photos, removed) {
+    const rc = removed && removed.cameras || {};
+    const rp = removed && removed.presets || {};
+    const cams = (cameras || []).filter((c) => !(c.id in rc));
+    const ps = {};
+    for (const c of Object.keys(presets || {})) {
+      if (c in rc) continue;
+      ps[c] = (presets[c] || []).filter((p) => !(c + "|" + p.id in rp));
+    }
+    const ph = {};
+    for (const k of Object.keys(photos || {})) {
+      const c = k.slice(0, k.indexOf("|"));
+      if (c in rc || k in rp) continue;
+      ph[k] = photos[k];
+    }
+    return { cameras: cams, presets: ps, photos: ph };
+  }
   function mergeManifests(local, remote) {
     if (!remote) {
       return { manifest: local, pull: [], pushNeeded: true };
@@ -2377,16 +2426,21 @@
     const cameras = mergeById(local.cameras, remote.cameras, "id", localNewer);
     const presets = mergePresets(local.presets, remote.presets);
     const users = mergeById(local.users, remote.users, "username", localNewer);
+    const removed = mergeRemoved(local.removed, remote.removed);
+    const clean = applyRemoved(cameras, presets, photos, removed);
+    if (JSON.stringify(removed) !== JSON.stringify(mergeRemoved(remote.removed, null))) pushNeeded = true;
+    const pullLive = pull.filter((x) => x.k in clean.photos);
     const manifest = {
       schema: 5,
       app: local.app || remote.app || "Hidroelectrica-Ituango",
       updatedAt: Date.now(),
-      cameras,
-      presets,
+      cameras: clean.cameras,
+      presets: clean.presets,
       users,
-      photos
+      photos: clean.photos,
+      removed
     };
-    return { manifest, pull, pushNeeded };
+    return { manifest, pull: pullLive, pushNeeded };
   }
   function photosToPush(localPhotos, remoteManifest) {
     const rem = remoteManifest && remoteManifest.photos || {};
@@ -2552,7 +2606,7 @@
     newPresetId, derivePresetId, normalizePresets, findPreset, presetName,
     dataURLToBlob, blobToDataURL,
     resizeSpec,
-    slugFor, keyFromSlug, mergePhotoLists, mergeManifests, photosToPush,
+    slugFor, keyFromSlug, mergePhotoLists, mergeManifests, photosToPush, mergeRemoved,
   } = window.SEG;
 
   const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 días
@@ -2704,6 +2758,8 @@
   function markDirty(k) { _dirtyKeys.add(k); }
 
   // cameras: [{id, name, color}], presets: {camId: [{id, name}, ...]}
+  // Presets y cámaras borrados (con su fecha), para que no revivan al publicar.
+  let removedItems = { cameras: {}, presets: {} };
   const CAM_COLORS = ['#00a8e8','#7c3aed','#10b981','#f0a500','#ef4444','#ec4899','#f97316','#14b8a6'];
   let cameras = [
     { id: 'ptz1',  name: 'PTZ 1', color: '#00a8e8' },
@@ -2848,6 +2904,7 @@
       const st = tx.objectStore(CFG_STORE);
       st.put({ id: 'cameras', data: cameras });
       st.put({ id: 'presets', data: presets });
+      st.put({ id: 'removed', data: removedItems });
       tx.oncomplete = () => resolve();
       tx.onerror = e => reject(e.target.error);
     });
@@ -2859,7 +2916,10 @@
       const tx = db.transaction(CFG_STORE, 'readonly');
       const st = tx.objectStore(CFG_STORE);
       let loaded = 0;
-      const tryResolve = () => { if (++loaded === 2) resolve(); };
+      const tryResolve = () => { if (++loaded === 3) resolve(); };
+      const r3 = st.get('removed');
+      r3.onsuccess = e => { if (e.target.result && e.target.result.data) removedItems = mergeRemoved(e.target.result.data, null); tryResolve(); };
+      r3.onerror = tryResolve;
       const r1 = st.get('cameras');
       r1.onsuccess = e => { if (e.target.result) cameras = e.target.result.data; tryResolve(); };
       r1.onerror = tryResolve;
@@ -3383,6 +3443,7 @@
       delete photos[k];
       markDirty(k);
     });
+    removedItems.cameras[camId] = Date.now(); // para que no reviva al publicar o al traer lo publicado
     delete presets[camId];
     cameras = cameras.filter(c => c.id !== camId);
     if (activeCam === camId) { activeCam = null; activePreset = null; }
@@ -3440,6 +3501,7 @@
     (photos[k] || []).forEach(ph => dbDeleteBlob(ph.id));
     delete photos[k];
     markDirty(k);
+    removedItems.presets[k] = Date.now(); // para que no reviva al publicar o al traer lo publicado
     presets[camId] = (presets[camId] || []).filter(p => p.id !== presetId);
     if (activeCam === camId && activePreset === presetId) { activeCam = null; activePreset = null; }
     await dbSaveConfig(); markChanged();
@@ -4259,6 +4321,37 @@
   let tlFps = 5;
   let tlPlaying = false;
 
+  // Precarga de fotos del time-lapse. En la página de GitHub cada foto se baja
+  // por internet: si se avanzara a ciegas, la imagen se queda quieta y luego
+  // salta muchas fotos. Se van preparando las siguientes y solo se avanza a
+  // una foto que ya llegó y se puede mostrar al instante.
+  const TL_AHEAD = 12;
+  const _tlPending = new Map(); // id -> Promise
+  const _tlReady = new Map();   // id -> Image ya decodificada (se guarda para que no se descarte)
+  function tlPrepare(p) {
+    if (_tlReady.has(p.id) || _tlPending.has(p.id)) return _tlPending.get(p.id) || Promise.resolve();
+    const pr = (async () => {
+      const u = await photoUrl(p.id);
+      if (!u) { _tlReady.set(p.id, null); return; }
+      const im = new Image();
+      im.src = u;
+      try { await im.decode(); } catch (e) { /* si no decodifica, igual se deja pasar */ }
+      _tlReady.set(p.id, im);
+    })().finally(() => _tlPending.delete(p.id));
+    _tlPending.set(p.id, pr);
+    return pr;
+  }
+  function tlPrefetch(list, from) {
+    for (let j = Math.max(0, from); j < Math.min(list.length, from + TL_AHEAD); j++) tlPrepare(list[j]);
+    // liberar lo que ya quedó atrás
+    const keep = new Set(list.slice(Math.max(0, from - 3), from + TL_AHEAD).map(p => p.id));
+    for (const id of Array.from(_tlReady.keys())) if (!keep.has(id)) _tlReady.delete(id);
+  }
+  function tlSetBuffering(on) {
+    const el = document.getElementById('tlFrameWrap');
+    if (el) el.classList.toggle('tl-buffering', !!on);
+  }
+
   function renderTimelapse(container) {
     const list = getVisiblePhotos(activeCam, activePreset);
     if (!list.length) {
@@ -4309,7 +4402,14 @@
     const frameEl = document.getElementById('tlFrameCount');
     const bar = document.getElementById('tlProgressBar');
     const thumbs = document.querySelectorAll('.tl-thumb');
-    if (img) photoUrl(p.id).then(u => { if (u) img.src = u; });
+    if (img) {
+      const want = p.id;
+      img.dataset.photoId = want;
+      const ready = _tlReady.get(want);
+      if (ready && ready.src) img.src = ready.src; // ya llegó: se muestra al instante
+      else photoUrl(want).then(u => { if (u && img.dataset.photoId === want) img.src = u; });
+    }
+    tlPrefetch(list, tlIndex + 1);
     if (dateEl) dateEl.textContent = formatDate(p.date) + (p.note ? ' — '+p.note : '');
     if (frameEl) frameEl.textContent = (tlIndex+1) + ' / ' + list.length;
     if (bar) bar.style.width = (list.length > 1 ? (tlIndex/(list.length-1))*100 : 100) + '%';
@@ -4330,17 +4430,30 @@
     const btn = document.getElementById('tlPlayBtn');
     if (btn) btn.innerHTML = '&#9646;&#9646;';
     if (tlIndex >= list.length - 1) tlIndex = 0;
-    tlInterval = setInterval(() => {
-      tlIndex++;
-      if (tlIndex >= list.length) { tlIndex = list.length - 1; tlStopPlayback(); return; }
-      tlUpdateFrame();
-    }, 1000 / tlFps);
+    tlPrefetch(list, tlIndex);
+    const tick = () => {
+      if (!tlPlaying) return;
+      const cur = getVisiblePhotos(activeCam, activePreset);
+      const next = tlIndex + 1;
+      if (next >= cur.length) { tlSetBuffering(false); tlStopPlayback(); return; }
+      tlPrefetch(cur, next);
+      if (_tlReady.has(cur[next].id)) {
+        tlIndex = next;
+        tlSetBuffering(false);
+        tlUpdateFrame();
+      } else {
+        tlSetBuffering(true); // la siguiente aún no llega: se espera, no se salta
+      }
+      tlInterval = setTimeout(tick, 1000 / tlFps);
+    };
+    tlInterval = setTimeout(tick, 1000 / tlFps);
   }
 
   function tlStopPlayback() {
     tlPlaying = false;
-    clearInterval(tlInterval);
+    clearTimeout(tlInterval);
     tlInterval = null;
+    tlSetBuffering(false);
     const btn = document.getElementById('tlPlayBtn');
     if (btn) btn.innerHTML = '&#9654;';
   }
@@ -5206,7 +5319,7 @@
     }
     return {
       schema: SYNC_SCHEMA, app: 'Hidroelectrica-Ituango', updatedAt: Date.now(),
-      cameras, presets, users, photos: photosOut,
+      cameras, presets, users, photos: photosOut, removed: removedItems,
     };
   }
 
@@ -5254,6 +5367,13 @@
         delete p._blob;
       }
     }
+    // fotos de presets/cámaras borrados: se sueltan sus Blobs y su fila
+    for (const k of Object.keys(photos)) {
+      if (k in manifest.photos) continue;
+      for (const p of photos[k]) { try { await dbDeleteBlob(p.id); } catch (e) {} }
+      markDirty(k);
+    }
+    if (manifest.removed) removedItems = mergeRemoved(removedItems, manifest.removed);
     photos = {};
     for (const k of Object.keys(manifest.photos)) {
       photos[k] = manifest.photos[k].map(p => ({ ...p, deleted: !!p.deleted }));
@@ -5428,7 +5548,7 @@
   const GH_TOKEN_KEY = 'seg_gh_token';
   // Lo reemplaza build.mjs en cada armado. Antes de publicar desde la página de
   // GitHub se compara con la publicada, para no publicar con una pestaña vieja.
-  const APP_BUILD = '1797234826';
+  const APP_BUILD = '1797237556';
 
   // Abierta desde GitHub Pages: lo publicado está en la misma carpeta. Abierto
   // el archivo de la carpeta del PC: se lee de la página publicada.
@@ -5510,6 +5630,7 @@
   }
 
   var _publishing = false;
+  var _autoResumes = 0, _autoResumeTimer = null;
   function updatePublishStatus() {
     if (_publishing || !_publishedKnown) return;
     const n = photosToPush(photos, _publishedManifest || { photos: {} }).length;
@@ -5560,23 +5681,72 @@
   }
 
   // ── API de GitHub ──
+  // Cada pedido tiene tiempo máximo: si el internet se cae a mitad de un envío,
+  // fetch se puede quedar esperando para siempre (así se "congelaba" en 88).
+  const GH_TIMEOUT_MS = 90000;
+  async function fetchWithTimeout(url, opts, ms) {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), ms);
+    try { return await fetch(url, Object.assign({}, opts, { signal: ac.signal })); }
+    finally { clearTimeout(t); }
+  }
+  // Sin internet: se espera a que vuelva en vez de gastar los reintentos.
+  function waitOnline() {
+    if (navigator.onLine !== false) return Promise.resolve();
+    setGhStatus('📶 sin internet — sigue sola cuando vuelva…', 'var(--warn)');
+    return new Promise(res => window.addEventListener('online', () => res(), { once: true }));
+  }
+  // GitHub limita las "creaciones" (blobs, árboles, commits) a ~80 por minuto
+  // y pide pausa si se pasa. Se espacian para no tropezar con ese límite.
+  const GH_WRITE_GAP_MS = 900;
+  let _ghNextWriteAt = 0;
+  async function ghPaceWrite() {
+    const now = Date.now();
+    const at = Math.max(now, _ghNextWriteAt);
+    _ghNextWriteAt = at + GH_WRITE_GAP_MS;
+    if (at > now) await sleep(at - now);
+  }
+  // Cuánto pide GitHub esperar cuando dice "límite de uso" (cabeceras
+  // retry-after o x-ratelimit-reset); si no lo dice, 60 s.
+  function ghRetryAfterMs(res) {
+    const ra = Number(res.headers.get('retry-after'));
+    if (ra > 0) return ra * 1000;
+    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    if (reset > 0 && res.headers.get('x-ratelimit-remaining') === '0') return Math.max(1000, reset * 1000 - Date.now());
+    return 60000;
+  }
+  async function waitWithCountdown(ms, label) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      const txt = left >= 120 ? Math.ceil(left / 60) + ' min' : left + ' s';
+      setGhStatus('⏸ ' + label + ' — sigue sola en ' + txt, 'var(--warn)');
+      await sleep(Math.min(1000, until - Date.now()));
+    }
+  }
+
   async function ghApi(path, options) {
     const token = getGhToken();
-    if (!token) throw new Error('Falta configurar la clave de acceso de GitHub.');
+    if (!token) { const e = new Error('Falta configurar la clave de acceso de GitHub.'); e.status = 401; throw e; }
     let lastErr = null;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    const isWrite = !!(options && options.method && options.method !== 'GET');
+    let rateWaits = 0;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await waitOnline();
+      if (isWrite) await ghPaceWrite();
       let res;
       try {
-        res = await fetch('https://api.github.com' + path, Object.assign({}, options, {
+        res = await fetchWithTimeout('https://api.github.com' + path, Object.assign({}, options, {
           headers: {
             'Authorization': 'Bearer ' + token,
             'Accept': 'application/vnd.github+json',
             'X-GitHub-Api-Version': '2022-11-28',
           },
-        }));
+        }), GH_TIMEOUT_MS);
       } catch (e) {
-        lastErr = new Error('sin conexión con GitHub');
-        await sleep(1500 * (attempt + 1));
+        lastErr = new Error('se perdió la conexión con GitHub');
+        lastErr.network = true;
+        await sleep(Math.min(30000, 2000 * Math.pow(2, attempt)));
         continue;
       }
       if (res.ok) return res.json();
@@ -5584,7 +5754,23 @@
       try { detail = (await res.json()).message || ''; } catch (e) {}
       const err = new Error(ghFriendlyError(res.status, detail));
       err.status = res.status;
-      if (res.status >= 500 || res.status === 429) { lastErr = err; await sleep(2500 * (attempt + 1)); continue; }
+      const rateLimited = res.status === 429 ||
+        (res.status === 403 && (/rate limit/i.test(detail) || res.headers.get('retry-after') ||
+                                res.headers.get('x-ratelimit-remaining') === '0'));
+      if (rateLimited && rateWaits < 30) {
+        // No es la clave: GitHub pide ir más despacio. Se espera lo que diga y
+        // se reintenta el mismo envío (no cuenta como intento fallido).
+        rateWaits++;
+        _ghNextWriteAt = 0;
+        await waitWithCountdown(ghRetryAfterMs(res), 'GitHub pidió una pausa');
+        attempt--;
+        continue;
+      }
+      if (res.status >= 500) {
+        lastErr = err; err.network = true;
+        await sleep(Math.min(30000, 3000 * Math.pow(2, attempt)));
+        continue;
+      }
       throw err;
     }
     throw lastErr;
@@ -5592,7 +5778,7 @@
   function ghFriendlyError(status, detail) {
     if (status === 401) return 'GitHub no acepta la clave de acceso: está mal copiada o ya venció. Crea una nueva en GitHub (Settings → Developer settings → Personal access tokens) y pégala aquí.';
     const raw = ' (respuesta de GitHub: ' + status + (detail ? ' — ' + detail : '') + ')';
-    if (status === 403 && /rate limit/i.test(detail)) return 'GitHub pidió esperar un rato (límite de uso por hora). Intenta de nuevo en unos minutos.' + raw;
+    if (status === 429 || (status === 403 && /rate limit/i.test(detail))) return 'GitHub pidió ir más despacio (límite de uso). Sigue sola en unos minutos.' + raw;
     if (status === 403 || status === 404) return 'La clave de acceso no tiene permiso sobre el repositorio "' + GH_REPO + '". En GitHub → Settings → Developer settings → Personal access tokens, edita la clave: en "Repository access" agrega ' + GH_REPO + ' (o "All repositories") y en "Permissions → Contents" pon "Read and write". Guarda y vuelve a darle Publicar.' + raw;
     if (status === 422 && /fast forward/i.test(detail)) return 'alguien publicó al mismo tiempo; vuelve a darle Publicar';
     return 'GitHub respondió ' + status + (detail ? ': ' + detail : '');
@@ -5655,6 +5841,7 @@
       openGhConfig('Primero pega tu clave de acceso de GitHub y dale Guardar.', true);
       return;
     }
+    clearTimeout(_autoResumeTimer);
     if (await isAppOutdated()) {
       showToast('⚠ Hay una versión más nueva de la app: presiona Ctrl+F5 y vuelve a publicar (no se pierde nada)', 'var(--warn)');
       return;
@@ -5683,7 +5870,8 @@
       for (const k of Object.keys(remPhotos)) for (const p of remPhotos[k]) remById.set(p.id, p);
       const toPush = photosToPush(manifest.photos, remote || { photos: {} });
       const sameConfig = remote &&
-        JSON.stringify([remote.cameras, remote.presets]) === JSON.stringify([manifest.cameras, manifest.presets]);
+        JSON.stringify([remote.cameras, remote.presets, mergeRemoved(remote.removed, null)]) ===
+        JSON.stringify([manifest.cameras, manifest.presets, manifest.removed]);
       if (!toPush.length && sameConfig) {
         _publishedManifest = remote; _publishedKnown = true;
         showToast('✓ Ya estaba todo publicado', '#0d9648');
@@ -5709,7 +5897,18 @@
       for (let b = 0; b < batches; b++) {
         const batch = toPush.slice(b * BATCH, (b + 1) * BATCH);
         const entries = [];
-        await runPool(batch, 4, async (it) => {
+        if (b === 0) {
+          // archivos de presets/cámaras borrados: se quitan del repositorio
+          for (const path of remotePaths) {
+            const m = /^photos\/([^/]+)\//.exec(path);
+            if (m && !(keyFromSlug(m[1]) in manifest.photos) && !toPush.some(it => slugFor(it.k) === m[1])) {
+              const k = keyFromSlug(m[1]);
+              const c = k.slice(0, k.indexOf('|'));
+              if (k in manifest.removed.presets || c in manifest.removed.cameras) entries.push({ path, mode: '100644', type: 'blob', sha: null });
+            }
+          }
+        }
+        await runPool(batch, 1, async (it) => {
           const prev = remById.get(it.id);
           const fullPath = ghPhotoPath(it.k, it.id, 'full');
           const thumbPath = ghPhotoPath(it.k, it.id, 'thumb');
@@ -5756,16 +5955,37 @@
       }
       _publishedManifest = manifestFor();
       _publishedKnown = true;
+      _autoResumes = 0;
       showToast('✓ Publicado en GitHub' + (newPhotos ? ': ' + newPhotos + ' foto(s) nueva(s)' : '') +
         '. La página se actualiza sola en 1-2 minutos.', '#0d9648');
     } catch (err) {
       console.error('Publicar a GitHub falló:', err);
       const msg = (err && err.message ? err.message : String(err));
-      showToast('⚠ No se pudo publicar', 'var(--warn)');
-      // el detalle queda a la vista (el aviso flotante se va en 2 segundos)
-      openGhConfig('No se pudo publicar: ' + msg, true);
       _publishing = false;
-      setGhStatus('⚠ no se pudo publicar — vuelve a intentarlo', 'var(--warn)');
+      const authProblem = err && [401, 403, 404].includes(err.status) && !err.network &&
+        !/límite de uso/.test(msg);
+      if (authProblem) {
+        // Solo cuando el problema ES la clave se abre su recuadro.
+        showToast('⚠ No se pudo publicar: revisa la clave de GitHub', 'var(--warn)');
+        openGhConfig('No se pudo publicar: ' + msg, true);
+        setGhStatus('⚠ no se pudo publicar', 'var(--warn)');
+      } else if (_autoResumes < 20) {
+        // Corte de internet u otro tropiezo: lo ya subido quedó guardado en
+        // GitHub; se reanuda sola desde donde iba.
+        _autoResumes++;
+        const resume = () => { _autoResumeTimer = setTimeout(publishToGitHub, 5000); };
+        if (navigator.onLine === false) {
+          setGhStatus('📶 se cortó el internet — sigue sola cuando vuelva', 'var(--warn)');
+          window.addEventListener('online', resume, { once: true });
+        } else {
+          setGhStatus('⚠ se interrumpió — se reanuda sola en 30 s', 'var(--warn)');
+          _autoResumeTimer = setTimeout(publishToGitHub, 30000);
+        }
+        showToast('⚠ Se interrumpió la publicación: lo ya subido quedó guardado y sigue sola', 'var(--warn)');
+      } else {
+        setGhStatus('⚠ no se pudo publicar (' + msg + ') — dale Publicar de nuevo', 'var(--warn)');
+        showToast('⚠ No se pudo publicar: ' + msg, 'var(--warn)');
+      }
       return;
     } finally {
       _publishing = false;
